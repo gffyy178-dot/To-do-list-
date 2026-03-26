@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>قائمة مهامي الزيتية</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Kufi+Arabic:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Noto Kufi Arabic', sans-serif;
+            background-color: #F5F5DC; /* بيج */
+            color: #556B2F; /* أخضر زيتي */
+        }
+        .neo-brutalism {
+            border: 3px solid #000000;
+            box-shadow: 5px 5px 0px #000000;
+            transition: all 0.2s ease;
+        }
+        .neo-brutalism:active {
+            box-shadow: 0px 0px 0px #000000;
+            transform: translate(5px, 5px);
+        }
+        .task-item {
+            border: 2px solid #000000;
+            background-color: #F5F5DC;
+        }
+        input::placeholder {
+            color: rgba(85, 107, 47, 0.5);
+        }
+        .loading-overlay {
+            background: rgba(245, 245, 220, 0.9);
+        }
+    </style>
+</head>
+<body class="min-h-screen p-4 md:p-10">
+
+    <div id="loading" class="fixed inset-0 z-50 flex items-center justify-center loading-overlay">
+        <div class="flex flex-col items-center">
+            <div class="w-12 h-12 border-4 border-black border-t-transparent rounded-full animate-spin mb-4"></div>
+            <p class="font-bold">جاري تحميل المهام...</p>
+        </div>
+    </div>
+
+    <div class="max-w-xl mx-auto">
+        <!-- Header -->
+        <header class="text-center mb-12">
+            <div class="inline-block bg-black p-4 mb-4 transform -rotate-2">
+                <h1 class="text-3xl font-bold text-[#F5F5DC]">قائمة المهام</h1>
+            </div>
+            <p class="text-lg font-medium opacity-80">نظم وقتك بلمسة فنية</p>
+        </header>
+
+        <!-- Input Section -->
+        <div class="mb-10 flex flex-col sm:flex-row gap-4">
+            <input type="text" id="taskInput" placeholder="أدخل مهمة جديدة هنا..." 
+                   class="flex-1 p-4 text-lg border-3 border-black bg-transparent focus:outline-none focus:ring-2 focus:ring-black">
+            <button id="addBtn" class="bg-black text-[#F5F5DC] px-8 py-4 font-bold text-xl neo-brutalism">
+                إضافة
+            </button>
+        </div>
+
+        <!-- Filter Info -->
+        <div id="stats" class="mb-4 text-sm font-bold flex justify-between px-2">
+            <span>إجمالي المهام: <span id="totalCount">0</span></span>
+            <span class="text-black">يتم الحفظ سحابياً تلقائياً</span>
+        </div>
+
+        <!-- Task List -->
+        <div id="taskList" class="space-y-4">
+            <!-- Tasks will appear here -->
+        </div>
+    </div>
+
+    <!-- Firebase Scripts -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, doc, addDoc, updateDoc, deleteDoc, onSnapshot, query, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'todo-html-olive';
+
+        let currentUser = null;
+
+        // Rule 3: Auth first
+        async function initAuth() {
+            try {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            } catch (e) {
+                console.error("Auth Error", e);
+            }
+        }
+
+        onAuthStateChanged(auth, (user) => {
+            if (user) {
+                currentUser = user;
+                loadTasks();
+            }
+        });
+
+        initAuth();
+
+        // Load and Display Tasks
+        function loadTasks() {
+            if (!currentUser) return;
+            
+            // Rule 1: Path structure
+            const tasksRef = collection(db, 'artifacts', appId, 'users', currentUser.uid, 'tasks');
+            
+            onSnapshot(tasksRef, (snapshot) => {
+                const taskList = document.getElementById('taskList');
+                const totalCount = document.getElementById('totalCount');
+                taskList.innerHTML = '';
+                
+                const docs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                // Rule 2: Sort in memory
+                docs.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+
+                totalCount.innerText = docs.length;
+
+                docs.forEach(task => {
+                    const taskDiv = document.createElement('div');
+                    taskDiv.className = `task-item p-4 flex items-center gap-4 transition-all ${task.completed ? 'opacity-50' : ''}`;
+                    
+                    taskDiv.innerHTML = `
+                        <button class="toggle-btn w-6 h-6 border-2 border-black flex items-center justify-center bg-transparent">
+                            ${task.completed ? '<div class="w-4 h-4 bg-black"></div>' : ''}
+                        </button>
+                        <span class="flex-1 font-bold text-lg ${task.completed ? 'line-through' : ''}">${task.text}</span>
+                        <button class="delete-btn text-black hover:text-red-600 font-bold px-2">حذف</button>
+                    `;
+
+                    // Toggle logic
+                    taskDiv.querySelector('.toggle-btn').onclick = async () => {
+                        const docRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'tasks', task.id);
+                        await updateDoc(docRef, { completed: !task.completed });
+                    };
+
+                    // Delete logic
+                    taskDiv.querySelector('.delete-btn').onclick = async () => {
+                        const docRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'tasks', task.id);
+                        await deleteDoc(docRef);
+                    };
+
+                    taskList.appendChild(taskDiv);
+                });
+
+                document.getElementById('loading').classList.add('hidden');
+            }, (err) => {
+                console.error("Firestore error", err);
+            });
+        }
+
+        // Add Task
+        async function handleAddTask() {
+            const input = document.getElementById('taskInput');
+            const text = input.value.trim();
+            if (!text || !currentUser) return;
+
+            const tasksRef = collection(db, 'artifacts', appId, 'users', currentUser.uid, 'tasks');
+            await addDoc(tasksRef, {
+                text: text,
+                completed: false,
+                createdAt: serverTimestamp()
+            });
+            input.value = '';
+        }
+
+        document.getElementById('addBtn').onclick = handleAddTask;
+        document.getElementById('taskInput').onkeypress = (e) => {
+            if (e.key === 'Enter') handleAddTask();
+        };
+
+    </script>
+</body>
+</html>
+
